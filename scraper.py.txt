@@ -1,0 +1,110 @@
+import requests
+from bs4 import BeautifulSoup
+import time
+import json
+import os
+from urllib.parse import urljoin, urlparse
+import re
+
+def scrape_website():
+    print("🚀 Starting to scrape bettybroadbent.com...")
+    
+    base_url = "https://bettybroadbent.com"
+    scraped_data = []
+    visited_urls = set()
+    
+    # Start with the homepage
+    urls_to_scrape = [base_url]
+    
+    while urls_to_scrape:
+        url = urls_to_scrape.pop(0)
+        
+        if url in visited_urls:
+            continue
+            
+        visited_urls.add(url)
+        print(f"📄 Scraping: {url}")
+        
+        try:
+            response = requests.get(url, timeout=10)
+            if response.status_code != 200:
+                continue
+                
+            soup = BeautifulSoup(response.content, 'html.parser')
+            
+            # Remove unwanted elements
+            for element in soup(['script', 'style', 'nav', 'footer', 'header', 'aside']):
+                element.decompose()
+            
+            # Get page title
+            title = soup.find('title')
+            title_text = title.text.strip() if title else ""
+            
+            # Get main content
+            content_areas = soup.find_all(['article', 'main', 'div'], class_=re.compile(r'content|post|entry|article'))
+            
+            if not content_areas:
+                content_areas = [soup.find('body')]
+            
+            page_text = ""
+            for area in content_areas:
+                if area:
+                    page_text += area.get_text(separator=' ', strip=True)
+            
+            # Clean up text
+            page_text = re.sub(r'\s+', ' ', page_text).strip()
+            
+            if len(page_text) > 100:  # Only save pages with substantial content
+                scraped_data.append({
+                    'url': url,
+                    'title': title_text,
+                    'content': page_text[:5000],  # Limit content length
+                    'category': classify_content(url, title_text)
+                })
+            
+            # Find new links to scrape (only from the same domain)
+            links = soup.find_all('a', href=True)
+            for link in links:
+                full_url = urljoin(url, link['href'])
+                parsed = urlparse(full_url)
+                
+                if parsed.netloc == 'bettybroadbent.com' and full_url not in visited_urls:
+                    if len(urls_to_scrape) < 50:  # Limit to prevent infinite scraping
+                        urls_to_scrape.append(full_url)
+            
+            time.sleep(1)  # Be polite to the server
+            
+        except Exception as e:
+            print(f"❌ Error scraping {url}: {e}")
+            continue
+    
+    print(f"✅ Scraped {len(scraped_data)} pages successfully!")
+    
+    # Save to file
+    with open('scraped_content.json', 'w', encoding='utf-8') as f:
+        json.dump(scraped_data, f, ensure_ascii=False, indent=2)
+    
+    print("💾 Content saved to scraped_content.json")
+    return scraped_data
+
+def classify_content(url, title):
+    """Classify content into biology categories"""
+    text = (url + " " + title).lower()
+    
+    if any(word in text for word in ['anatomy', 'skeletal', 'muscular', 'nervous', 'circulatory']):
+        return 'Human Anatomy'
+    elif any(word in text for word in ['histology', 'tissue', 'microscopic']):
+        return 'Human Histology'
+    elif any(word in text for word in ['cell', 'cellular', 'mitosis', 'dna', 'rna']):
+        return 'Cellular Biology'
+    elif any(word in text for word in ['animal', 'mammal', 'vertebrate', 'invertebrate']):
+        return 'Animals'
+    elif any(word in text for word in ['plant', 'botany', 'leaf', 'root', 'stem']):
+        return 'Plants'
+    elif any(word in text for word in ['flower', 'petal', 'stamen', 'pollination']):
+        return 'Flowers'
+    else:
+        return 'General Biology'
+
+if __name__ == "__main__":
+    scrape_website()
